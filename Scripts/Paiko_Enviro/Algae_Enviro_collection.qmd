@@ -237,7 +237,8 @@ CommunityComp_July2026 <- ggplot(CommunityCompSummer_species,
   theme(panel.grid = element_blank(),
         plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
         axis.text.x = element_text(size = 12),
-        plot.subtitle = element_text(size = 11, hjust = 0.5))
+        plot.subtitle = element_text(size = 11, hjust = 0.5),
+        legend.text = element_text(face = "italic"))
 
 CommunityComp_July2026
 ggsave(here("Output", "EnviroParameters","CommunityComp_July2026.jpg"))
@@ -348,7 +349,8 @@ MacroalgaeCommunityComp_July2026 <- ggplot(CommunityComp_algae_species,
   theme_bw(base_size = 14) +
   theme(panel.grid = element_blank(),
         plot.title = element_text(size = 14, face = "bold", hjust = 0.5),
-        plot.subtitle = element_text(size = 12, hjust = 0.5))
+        plot.subtitle = element_text(size = 12, hjust = 0.5),
+        legend.text = element_text(face = "italic"))
 
 MacroalgaeCommunityComp_July2026
 ggsave(here("Output", "EnviroParameters", "MacroalgaeCommunityComp_July2026.jpg"))

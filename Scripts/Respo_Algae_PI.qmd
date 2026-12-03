@@ -106,6 +106,9 @@ species_palette <- c("Avrainvillea lacerata"= "#045404",  # green algae division
 
 #### Calculate measured dark respiration (Rd) from raw data, light level 1
 ```{r}
+#| warning: false
+#| message: false
+
 # measured Rd
 Rd_measured <- RespoR_Normalized |>
   filter(light_dark == "dark") |> # filter only dark column
@@ -115,8 +118,21 @@ Rd_measured <- RespoR_Normalized |>
 
 #View(Rd_measured)
 RespoR_Normalized <- RespoR_Normalized |> # join respiration back onto every row 
-  left_join(Rd_measured, by = "algae_id") |> 
-  filter(!(algae_id == "DS04")) # filter out one outlier inshore DS sample
+  left_join(Rd_measured, by = "algae_id")
+```
+
+
+#### Remove samples  
+```{r}
+#| warning: false
+#| message: false
+
+RespoR_Normalized<-RespoR_Normalized |> 
+  filter(!(species == "sf" & zone == "offshore"), # remove all spyridia offshore samples
+         algae_id != "DS04",# filter out one outlier inshore DS sample
+         algae_id != "GS09", # remove for now b/c weird outlier Iopt and Ik, this one was bright green in color during collection!!
+         !(species == "da" & zone == "offshore"), #remova all dictyota acutiloba offshore samples
+         !(species == "cs")) # remove all caulerpa samples
 ```
 
 
@@ -342,7 +358,7 @@ PI_individuals_plot <- ggplot() +
 
 
 #### Plot PI Model individual curves together  
-##### Plot all inshore individual curves into one PDF and one for offshore  
+**Plot all inshore individual curves into one PDF and one for offshore**   
 
 #### INSHORE  
 ```{r}
@@ -376,6 +392,68 @@ Population Platt model ± bootstrap 95% CI
 ```
 
 
+### Individual PI Curves by Species/Zone  
+```{r}
+#| warning: false
+#| message: false
+#| out-width: "70%"
+#| fig-align: "center"
+#| include: true
+#| eval: true
+#| fig-height: 10
+#| fig-width: 14
+
+# Specify species order
+species_order <- c("Acanthophora spicifera", "Gracilaria salicornia",
+                   "Avrainvillea lacerata", "Halimeda discoidea",
+                   "Dictyota acutiloba", "Dictyota sandvicensis", 
+                   "Spyridia filamentosa", "Dictyosphaeria cavernosa")
+
+# apply order to both datasets
+PI_raw_data <- PI_raw_data |>
+  mutate(species_name = factor(species_name, levels = species_order))
+PI_curve_data <- PI_curve_data |>
+  mutate(species_name = factor(species_name, levels = species_order))
+
+# make labels for ends of each curve to know which sample goes with each
+curve_labels <- PI_curve_data |> # end of each fitted curve so it can be labeled
+  group_by(species, species_name, zone, algae_id) |>
+  slice_max(light_value,n = 1, with_ties = FALSE) |>
+  ungroup()
+
+# Plot individual curves together
+Individual_PICurves <- ggplot() +
+  geom_point(data = PI_raw_data, # actual observed PI points from each individual
+             aes(x = light_value, y = umol.g.hr, color = species_name),
+             size = 1.5, alpha = 0.6) +
+  geom_line(data = PI_curve_data, # fitted PI curve for each individual
+            aes(x = light_value, y = pred_rate, color = species_name, group = algae_id),
+            linewidth = 0.8, alpha = 0.8) +
+  ggrepel::geom_text_repel(data = curve_labels, # add individual labels to curves
+                           aes(x = light_value, y = pred_rate, label = algae_id, color = "black"),
+                           size = 2.5, nudge_x = 25, direction = "y", hjust = 0,
+                           max.overlaps = Inf, show.legend = FALSE) + # preven labels from dropping
+  scale_x_continuous(breaks = seq(0, 900, by = 200), # fix x axis breaks
+                     expand = expansion(mult = c(0.02, 0.15)))+ # add space on right side 
+  facet_wrap(vars(species_name, zone), ncol = 4, # one panel for each species and zone
+             scales = "free_y") + # y axis scales 
+  scale_color_manual(values = species_palette) + # species color palette
+  #scale_x_continuous(breaks = seq(0, 900, by = 100)) + # light value breaks
+  labs(title = "Individual PPFD Curves",
+       x = expression("PAR ("*mu*"mol photons "*m^-2*s^-1*")"),
+       y = expression("Net Photosynthetic Rate ("*mu*"mol O"[2]*" g"^-1*" h"^-1*")")) +
+  theme_bw(base_size = 14)+
+  theme(legend.position = "none", 
+        panel.grid = element_blank(),
+        strip.text = element_text(face = "italic"), # italicize species names
+        plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+        axis.text.x = element_text(size = 12))
+
+Individual_PICurves
+#ggsave(here("Output","PI_Figures","Individual_PICurves.png"))
+```
+
+
 
 ### PI Curve Figures  
 
@@ -389,7 +467,7 @@ Only 4 species were found both inshore and offshore. This figure compares their 
 both_zones <- PI_individuals |>
   distinct(species, species_name, zone) |>
   count(species, species_name) |>
-  filter(n == 2, !species %in% c("cs", "ds", "da")) |> # check if in both zones and keep only those, remove cs, ds, da for this discussion
+  filter(n == 2, !species %in% c("cs", "ds", "da", "sf")) |> # check if in both zones and keep only those, remove cs, ds, da, sf for this discussion
   pull(species) # species codes
 
 both_zones
@@ -421,7 +499,7 @@ PI_within_species <- ggplot() +
             aes(x = light_value,y = mean_rate,color = zone),
             linewidth = 1) +
   geom_hline(yintercept = 0,linetype = 2,color = "grey50") + # add a l;ine where net photosynthesis = 0
-  facet_wrap( ~ species_name) + #facet by species
+  facet_wrap( ~ species_name, scales = "free_y") + #facet by species
   #coord_cartesian(ylim = PI_y_limits) + # y axis comparable 
   scale_color_manual(values = c("inshore" = "#90E4C1","offshore" = "#31688e")) + # colors for zones
   scale_fill_manual(values = c("inshore" = "#90E4C1","offshore" = "#31688e")) +
@@ -434,10 +512,11 @@ PI_within_species <- ggplot() +
   theme(panel.grid = element_blank(),
         plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
         axis.text.x = element_text(size = 12),
-        legend.position = "top")
+        legend.position = "top",
+        strip.text = element_text(face = "italic")) # make names italic
 
 PI_within_species
-#ggsave(here("Output", "PI", "PI_plots", "PI_within_species.png"))
+#ggsave(here("Output", "PI_Figures", "PI_within_species.png"))
 ```
 
 
@@ -474,7 +553,7 @@ PI_species_inshore <- ggplot() +
   labs(title = "Inshore Interspecific Differences", color = "Species",
        x = expression("PAR ("*mu*"mol photons "*m^-2*s^-1*")"),
        y = expression("Net photosynthesis ("*mu*"mol O"[2]*" g"^-1*" h"^-1*")")) +
-  theme_bw()+
+  theme_bw(base_size = 14)+
   theme(panel.grid = element_blank(),
         plot.title = element_text(face = "bold", size = 12, hjust = 0.5),
         axis.text.x = element_text(size = 11))
@@ -511,7 +590,7 @@ PI_species_offshore <- ggplot() +
   labs(title = "Offshore Interspecific Differences", color = "Species",
        x = expression("PAR ("*mu*"mol photons "*m^-2*s^-1*")"),
        y = expression("Net photosynthesis ("*mu*"mol O"[2]*" g"^-1*" h"^-1*")")) +
-  theme_bw()+
+  theme_bw(base_size = 14)+
   theme(panel.grid = element_blank(),
         plot.title = element_text(face = "bold", size = 12, hjust = 0.5),
         axis.text.x = element_text(size = 11))
@@ -552,13 +631,14 @@ PI_between_species <- ggplot() +
   labs(title = "Interspecific Differences Inshore and Offshore",
        x = expression("PAR ("*mu*"mol photons "*m^-2*s^-1*")"),
        y = expression("Net photosynthesis ("*mu*"mol O"[2]*" g AFDW"^-1*" h"^-1*")"), color = "Species") +
-  theme_bw(base_size = 14)+
+  theme_bw(base_size = 16)+
   theme(panel.grid = element_blank(),
         plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
-        axis.text.x = element_text(size = 12))
+        axis.text.x = element_text(size = 12),
+        legend.text = element_text(face = "italic"))
 
 PI_between_species
-#ggsave(here("Output", "PI", "PI_plots", "PI_between_species.png"))
+#ggsave(here("Output", "PI_Figures", "PI_between_species.png"))
 ```
 
 
@@ -617,12 +697,15 @@ PI_parameter_table <- PI_parameter_summary |>
 
 PI_parameter_table |>
   
-  kbl(caption = "Mean (± SE) Photosynthetic Parameters by Species and Zone",
+  kableExtra::kbl(caption = "Mean (± SE) Photosynthetic Parameters by Species and Zone",
       col.names = names(PI_parameter_table), align = "c", booktabs = TRUE ) |>
-  kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+  kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
                 full_width = FALSE,
                 position = "center") #|> 
-  #save_kable(file = "PI_parameter_table.png", zoom = 2)
+  #kableExtra::save_kable(file = "Output", "PI_Figures", "PI_parameter_table.png", zoom = 2)
+
+PI_parameter_table
+
 ```
 
 
@@ -649,7 +732,7 @@ PI_parameter_summary <- PI_parameter_summary |>
 #| fig-align: "center"
 #| include: true
 #| eval: true
-#| fig-height: 8
+#| fig-height: 10
 #| fig-width: 14
 
 PI_parameter_plot <- ggplot() +
@@ -674,8 +757,9 @@ PI_parameter_plot <- ggplot() +
   labs(x = NULL, y = "Parameter Value", color = "Zone", 
        title = "PFFD Parameter Values") +
   theme_bw(base_size = 16) +
-  theme(axis.text.x = ggtext::element_markdown(angle = 50, hjust = 1), # angle the species names
-        plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+  theme(#panel.grid = element_blank(),
+        axis.text.x = ggtext::element_markdown(angle = 50, hjust = 1), # angle the species names
+        plot.title = element_text(face = "bold", size = 16, hjust = 0.5),
         strip.text = element_text(face = "bold"),
         legend.position = "top")
 
@@ -683,7 +767,7 @@ PI_parameter_plot <- ggplot() +
 
 PI_parameter_plot
 
-#ggsave(here("Output", "PI", "PI_plots", "PI_parameter_plot.png"))
+#ggsave(here("Output", "PI_Figures", "PI_parameter_plot.png"))
 ```
 
 

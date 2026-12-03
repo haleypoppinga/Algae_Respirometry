@@ -176,7 +176,9 @@ HoboData_in<-HoboData_in |> #convert inshore data to PAR
   mutate(PAR_estimate = predict(mod_off, newdata = HoboData_in)) 
 
 HoboData_all<-HoboData_all |> #convert offshore data to PAR to test
-  mutate(PAR_estimate = predict(mod_off, newdata = HoboData_all)) 
+  mutate(PAR_estimate = predict(mod_off, newdata = HoboData_all)) |> 
+  mutate(zone = case_when(str_detect(source_file, "^Hobo_IN") ~ "Inshore", # all files with "Hobo_IN" name as inshore
+                          str_detect(source_file, "^Hobo_OF") ~ "Offshore"))
 ```
 
 #### Average into 15 minute intervals  
@@ -186,12 +188,14 @@ HoboData_all<-HoboData_all |> #convert offshore data to PAR to test
 
 # create a column for zone to differentiate the hobo datasets
 HoboData_15min<-HoboData_all |> 
-  mutate(zone = case_when(str_detect(source_file, "^Hobo_IN") ~ "Inshore", # all files with "Hobo_IN" name as inshore
-                          str_detect(source_file, "^Hobo_OF") ~ "Offshore")) |> 
+  #mutate(zone = case_when(str_detect(source_file, "^Hobo_IN") ~ "Inshore", # all files with "Hobo_IN" name as inshore
+                         # str_detect(source_file, "^Hobo_OF") ~ "Offshore")) |> 
   mutate(Date_Time15min = floor_date(Date_Time, unit = "15 minutes")) |>  # round to 15 minutes
   group_by(source_file, zone, Date_Time15min) |> # group by source file to make sure measurements from diff loggers not averaged together
   summarise(mean_PAR = mean(PAR_estimate, na.rm = TRUE), # get means, remove nas
-            sd_PAR = sd(PAR_estimate, na.rm = TRUE)) # get sd to know how much light varied
+            sd_PAR = sd(PAR_estimate, na.rm = TRUE), # get sd to know how much light varied
+            mean_temp= mean(Temperature_C, na.rm = TRUE),
+            sd_temp= sd(Temperature_C, na.rm = TRUE))
 ```
 
 
@@ -320,8 +324,6 @@ PaikoLight_3days
 ```
 
 
-
-
 ### Plot Temperature  
 ```{r}
 #| warning: false
@@ -340,10 +342,10 @@ PaikoLight_3days
 # Plot temperature over time
 PaikoHoboTemp <- HoboData_15min |> # see comments in light plot above
   filter(!is.na(zone)) |> # filter by zone
-  ggplot(aes(x = Date_Time, y = Temperature_C,
+  ggplot(aes(x = Date_Time15min,, y = Temperature_C,
              color = zone, group = interaction(zone, source_file))) +
   geom_line(linewidth = 0.25, alpha = 0.6) +
-  facet_wrap(vars(Month = month(Date_Time, label = TRUE, abbr = FALSE)), 
+  facet_wrap(vars(Month = month(Date_Time15min,, label = TRUE, abbr = FALSE)), 
              scales = "free_x", ncol = 2) +
   guides(color = guide_legend(override.aes = list(linewidth = 3, alpha = 1))) + # make legen lines thicker
   scale_color_manual(values = c("Inshore" = "#D86C47","Offshore" = "#306A8C")) +
@@ -363,6 +365,62 @@ PaikoHoboTemp
 ```
 
 
+### Boxplots  
+```{r}
+#| warning: false
+#| out-width: "80%"
+#| fig-align: "center"
+#| echo: false
+#| message: false
+#| include: true
+#| eval: true
+#| fig-height: 10
+#| fig-width: 15
+
+# prep data
+
+Light_Temp_data<- HoboData_all |> 
+  mutate(zone = str_to_title(zone),
+         Month = month(Date_Time, label = TRUE, abbr = FALSE)) |>
+  pivot_longer(cols = c(PAR_estimate, Temperature_C),
+               names_to = "parameter", values_to = "value") |>
+  filter(!is.na(value), parameter == "Temperature_C" | # keep all hours for temp or
+         (parameter == "PAR_estimate" & hour(Date_Time) >= 5 &
+         hour(Date_Time) < 19)) |> # filter daytime hours only
+  mutate(color_group = paste(parameter, zone, sep = "_"), # make this to plot both temp/light by color
+         parameter = factor(parameter,
+                            levels = c("PAR_estimate", "Temperature_C"),
+                            labels = c("PAR (µmol photons/m²/s)", "Temperature (°C)")))
+
+# color palette
+light_temp_palette <- c("PAR_estimate_Inshore" = "#e6cc00",
+                        "PAR_estimate_Offshore" = "#e69b00",
+                        "Temperature_C_Inshore" = "#D86C47",
+                        "Temperature_C_Offshore" = "#306A8C")
+
+# make 2 plots side by side of light/temp 
+Light_Temp_2026<-ggplot(Light_Temp_data,
+          aes(x = zone, y = value, fill = color_group)) +
+  geom_boxplot(width = 0.5, alpha = 0.8, outlier.shape = NA  )+
+  #geom_jitter(width = 0.12,height = 0, size = 1.8, alpha = 0.5, shape = 21) +
+  facet_wrap(~parameter,ncol = 2, scales = "free_y") + # side by side
+  facet_wrap(~Month + parameter,ncol = 4,scales = "free_y") +
+  scale_fill_manual(values = light_temp_palette)+ # light colors
+  scale_x_discrete(limits = c("Inshore", "Offshore")) +
+  labs(x = "Zone", y = NULL, title = "Underwater Light (PAR) and Temperature by Zone",
+       subtitle = "Paikō Beach, July-December 2026") +
+  theme_bw(base_size = 16) +
+  theme(legend.position = "none",
+        panel.grid = element_blank(),
+        plot.title = element_text(face = "bold", size = 16, hjust = 0.5),
+        panel.spacing = unit(0.5, "cm"),
+        plot.subtitle = element_text(size = 14, hjust = 0.5),
+        strip.text = element_text(size = 12, face = "bold"))
+
+Light_Temp_2026
+#ggsave(here("Output", "EnviroParameters", "Light_Temp_2026.jpg"))
+```
+Boxplots represent the distribution of light measurements across deployment periods. Temperature includes daytime and nighttime observations, while underwater PAR includes daytime observations only (05:00–19:00 HST).
 
 __________________________________________________________________
 

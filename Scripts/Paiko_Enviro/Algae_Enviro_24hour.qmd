@@ -36,7 +36,67 @@ library(ggspatial)
 library(ggthemes)
 library(lubridate)
 library(cmocean) # colors
+library(jsonlite) # for downloaded data
 ```
+
+## Metadata  
+
+**Get collection times from metadata**   
+```{r}
+#| warning: false
+#| message: false
+
+Enviro24Hour_chem<-read_csv(here("Data/Enviro24Hour_chem.csv"))
+
+Collection_times <- Enviro24Hour_chem |>
+  mutate(collection_time = lubridate::parse_date_time(#combine date and sample time
+    paste(date, sample_time),
+    orders = c("mdy HM", "mdy HMS", "ymd HM", "ymd HMS"),
+    tz = "Pacific/Honolulu"),
+    zone = toupper(trimws(zone))) |> # remove spaces and make all lower case
+  filter(!is.na(collection_time))
+```
+
+
+**Add stars for each collection time**  
+```{r}
+# function to add collection stars to any 24 hr logger plot
+collection_stars <- function(data, y_col,
+                             time_col = "Date_Time",
+                             zone_col = "zone") {
+  #logger data
+  logger_data <- data |>
+    transmute(zone = toupper(trimws(as.character(.data[[zone_col]]))), # upper case zxone
+      Date_Time = .data[[time_col]], value = .data[[y_col]]) |>
+    filter(!is.na(Date_Time), !is.na(value)) |>
+    group_by(zone, Date_Time) |># zone and date/time
+    summarise(value = mean(value), .groups = "drop") |> # means
+    arrange(zone, Date_Time)
+  stars <- purrr::map_dfr(  # match collection times to logger values
+    unique(Collection_times$zone),
+    function(z) {
+      logger <- logger_data |>
+        filter(zone == z)
+      samples <- Collection_times |>
+        filter(zone == z)
+      if (nrow(logger) < 2) {
+        return(mutate(samples, y_star = NA_real_))
+      }
+
+      samples |>
+        mutate(y_star = approx(x = as.numeric(logger$Date_Time), # star when time matches
+            y = logger$value, xout = as.numeric(collection_time),
+            rule = 1)$y)
+    }) |>
+    filter(!is.na(y_star))
+  geom_point(  # rtturn a ggplot layer
+    data = stars, aes(x = collection_time, y = y_star), # star details
+    inherit.aes = FALSE, shape = 8, size = 2,stroke = 0.7, color = "black")
+}
+```
+
+
+
 
 
 ## PAR  
@@ -83,7 +143,12 @@ PAR_in<-PARData(file.path(PAR_path, "PAR_IN_22491170.csv")) |>
 PAR_off<-PARData(file.path(PAR_path, "PAR_OFF_22491164.csv")) |> 
   mutate(source_file = "PAR_OFF_22491164.csv") # add a source file column
 
-PARData_all <- bind_rows(PAR_in, PAR_off) # combine datasets
+PARData_all <- bind_rows(PAR_in, PAR_off) |> # combine datasets
+  mutate(zone = case_when(
+    str_detect(source_file, "PAR_IN") ~ "Inshore", # add zone column to match all datasets
+    str_detect(source_file, "PAR_OFF") ~ "Offshore",
+    TRUE ~ NA_character_
+  ))
 
 # create zones column and average every 15 min
 PARData_5min <- PARData_all |>
@@ -94,6 +159,14 @@ PARData_5min <- PARData_all |>
   group_by(source_file, zone, Date_Time5min) |> # group by source file to make sure measurements from diff loggers not averaged together
   summarise(mean_PAR = mean(Underwater_PAR, na.rm = TRUE), # get means, remove nas
             sd_PAR = sd(Underwater_PAR, na.rm = TRUE)) # get sd to know how much light varied
+
+PARData_5min <- PARData_5min |>
+  rename(Date_Time = Date_Time5min) # keep same column name
+
+# original temp measurements from PAR loggers
+PAR_Temp <- PARData_all |>
+  mutate(logger = "PAR") |>
+  select(Date_Time, zone, logger, Temperature_C)
 
 #PAR_files <-list.files(PAR_path, pattern = "\\.csv$", full.names = TRUE) # csv file list
 #PAR_files<-PAR_files[basename(PAR_files)!="PAR_OFF_22491164_cal2.csv"] # exclude august calibration file
@@ -116,9 +189,9 @@ PARData_5min <- PARData_all |>
 
 # plot PAR over 24 hours
 PAR_24hour<- PARData_5min |> 
-  filter(Date_Time5min >= ymd_hms("2026-07-17 8:45:00", tz = "Pacific/Honolulu"),
-         Date_Time5min < ymd_hms("2026-07-18 7:30:00", tz = "Pacific/Honolulu")) |> # only data between these times
-  ggplot(aes(x = Date_Time5min, y = mean_PAR, color = zone))+
+  filter(Date_Time >= ymd_hms("2026-07-17 8:45:00", tz = "Pacific/Honolulu"),
+         Date_Time < ymd_hms("2026-07-18 7:30:00", tz = "Pacific/Honolulu")) |> # only data between these times
+  ggplot(aes(x = Date_Time, y = mean_PAR, color = zone))+
   geom_line(linewidth = 1, alpha = 0.6) +
   #facet_wrap(vars(Month = month(Date_Time, label = TRUE, abbr = FALSE)), # make 2 rows of plots by month
              #scales = "free_x",ncol = 1) +
@@ -134,6 +207,8 @@ PAR_24hour<- PARData_5min |>
         plot.subtitle = element_text(size = 16, hjust = 0.5),
         #axis.text.x = element_text(angle = 45, hjust = 1), # angle x axis labels
         legend.position = "top")
+
+PAR_24hour<-PAR_24hour + collection_stars(PARData_all, "Underwater_PAR") # add stars
 
 PAR_24hour
 
@@ -175,6 +250,8 @@ Temp_PAR_24hour <- PARData_all |>
         plot.subtitle = element_text(size = 12, hjust = 0.5),
         legend.position = "top")
 
+Temp_PAR_24hour<- Temp_PAR_24hour + collection_stars(PARData_all, "Temperature_C")
+
 Temp_PAR_24hour
 #ggsave(here("Output","EnviroParameters", "Temp_PAR_24hour2026.png")) 
 ```
@@ -182,16 +259,412 @@ Temp_PAR_24hour
 
 
 
-
-
 ## Water Level  
+**Function to clean data**  
+```{r}
+#| warning: false
+#| message: false
+
+DepthData <- function(file) { # create function to clean HOBO depth logger data
+  df <- readr::read_csv(file, skip = 1, # skip the first column "Plot Title: IN_Depth"
+    col_types = readr::cols(.default = readr::col_character()))
+  
+  df <- df |>
+    dplyr::select(Date_Time = 2, Abs_Pressure_kPa = 3, Temperature_C = 4) |> # each column number correspondng b/c names are long with serial numbers
+    mutate(Date_Time = lubridate::mdy_hms(Date_Time,tz = "Pacific/Honolulu"), # fix time
+           across(c(Abs_Pressure_kPa, Temperature_C),~ readr::parse_number(.x))) |> # clean absolute pressure column
+    filter(!is.na(Date_Time)) |>
+    arrange(Date_Time)
+
+  return(df)
+}
+```
+
+
+**Read Data**  
+```{r}
+#| warning: false
+#| message: false
+
+Depth_path <- here("Data", "Hobo_Files", "24Hour2026") # path to folder so that can pull future winter data here too easily
+
+
+Depth_in <- DepthData(file.path(Depth_path, "Depth_IN.csv")) |> #inshore depth data
+  mutate(zone = "Inshore") |> # create zone collumn
+  filter(between(Date_Time, ymd_hms("2026-07-17 08:30:00",  tz = "Pacific/Honolulu"),
+                 ymd_hms("2026-07-18 07:30:00",  tz = "Pacific/Honolulu"))) # filter only this 24hr deploy time
+
+Depth_off<-DepthData(file.path(Depth_path, "Depth_OFF.csv")) |> 
+  mutate(zone = "Offshore") |> 
+  filter(between(Date_Time, ymd_hms("2026-07-17 08:30:00", tz = "Pacific/Honolulu"),
+                 ymd_hms("2026-07-18 07:20:00",  tz = "Pacific/Honolulu")))
+
+```
+
+
+#### Calculate Water Depth from Absolute Pressure   
+Equation: Depth (m) = ((Pabs - Patm)x1000)/density*gravity  
+* P absolute = pressure recorded by HOBO (kPa)  
+* P atm = atmospheric pressure at time (kPa)  
+* rho = water density (approximately 1025 kg/m³ for seawater)  
+* g = gravitational acceleration (9.81 m/s²)  
+
+
+Notes:  
+* logger records absolute pressure (kPa)  
+* i have both deployment and retrieval depths  
+* calc depth assuming atmospheric pressure remained constant  
+ht = h0 + ((Pt -Po) x100000/pg)  
+
+ht = calculated water height above the logger top (cm)
+h0= measured deployment depth (0 cm inshore; 55 cm offshore)
+Pt= absolute pressure at each timestamp (kPa)
+P0= absolute pressure at deployment (kPa)
+
+
+* error: assumes changes in recorded pressure result in changes in depth
+* in the future will probably need to get historical atmospheric pressure data for July 17/18, 2026
+* depths recorded from top of sensor to water hieght  
+* Inshore deployment: 0 cm at Jul 17, 9:45  
+* Inshore retrieval: 32 cm at July 18, 7:27  
+* Offshore deployment: 55 cm at Jul 17, 9:20  
+* Offshore retrieval: 85 cm at Jul 18, 7:10  
+
+NOTE: USING APPROXIMATE CHANGES IN DEPTH TO CALCULATE UNTIL CAN FIGURE OUT THIS.
+```{r}
+#| warning: false
+#| message: false
+
+Depth_refs <- tibble(zone = c("Inshore", "Offshore"), # field measurements of depth from deploy/retrieve
+  start_time = ymd_hm(c("2026-07-17 09:45", "2026-07-17 09:20"),
+                      tz = "Pacific/Honolulu"),
+  end_time = ymd_hm(c("2026-07-18 07:27", "2026-07-18 07:10"),
+                    tz = "Pacific/Honolulu"),
+  start_depth_cm = c(0, 55),
+  end_depth_cm = c(32, 85))
+```
 
 
 
 
+**Combine inshore/offshore data**  
+```{r}
+#| warning: false
+#| message: false
+
+DepthData_all <- bind_rows(Depth_in, Depth_off) |>
+  mutate(zone = stringr::str_to_title(zone)) |>
+  filter(!is.na(Date_Time), !is.na(Abs_Pressure_kPa)) |>
+  arrange(zone, Date_Time)
+```
 
 
+**Convert pressure changes to changes in depth**  
+```{r}
+#| warning: false
+#| message: false
 
+rho <- 1025  #approx seawater density (kg/m3)
+g <- 9.81    # gravity (m/s2)
+
+Depth_calc <- DepthData_all |> # provisional water depth
+  left_join(Depth_refs, by = "zone") |>
+  group_by(zone) |>
+  mutate(start_pressure_kPa = approx( #pressure recorded at deployment time
+    x = as.numeric(Date_Time), y = Abs_Pressure_kPa,
+    xout = as.numeric(first(start_time)), rule = 1)$y,
+    #calculate water depth above logger top
+    Depth_cm_calc = first(start_depth_cm) +
+      (Abs_Pressure_kPa - start_pressure_kPa) *100000 / (rho * g)) |>
+  ungroup()
+
+```
+
+**Look at caclulations**  
+```{r}
+#| warning: false
+#| message: false
+
+Depth_calc |>
+  group_by(zone) |>
+  summarise(min_depth = min(Depth_cm_calc, na.rm = TRUE),
+            max_depth = max(Depth_cm_calc, na.rm = TRUE))
+```
+
+*Check if calc is close*
+```{r}
+# function to validate calculated depth at retrieval
+validate_depth <- function(data, depth_col) {
+
+  data |>
+    group_by(zone) |>
+    summarise(measured_end_cm = first(end_depth_cm),
+      calculated_end_cm = approx(
+        x = as.numeric(Date_Time),
+        y = .data[[depth_col]],
+        xout = as.numeric(first(end_time)),
+        rule = 1)$y,
+      .groups = "drop") |>
+    mutate(error_cm = calculated_end_cm - measured_end_cm)
+}
+
+#check provisional depth calculations
+Depth_validation <- validate_depth(Depth_calc,"Depth_cm_calc")
+
+Depth_validation
+```
+
+
+**Plot water depth with the stars**  
+```{r}
+#| warning: false
+#| echo: false
+#| message: false
+#| out-width: "80%"
+#| fig-align: "center"
+#| include: true
+#| eval: true
+#| fig-height: 7
+#| fig-width: 10
+
+Depth_24hour <- Depth_calc |>
+  filter(Date_Time >= start_time,
+         Date_Time <= end_time) |>
+  ggplot(aes(x = Date_Time, y = Depth_cm_calc, color = zone)) +
+  geom_line(linewidth = 1, alpha = 0.8) +
+  scale_color_manual(values = c("Inshore" = "#3a9085","Offshore" = "#31688E")) +
+  scale_x_datetime(date_breaks = "3 hours", date_labels = "%b %d\n%H:%M",
+                   timezone = "Pacific/Honolulu") +
+  labs(x = "Date and Time (HST)", y = "Water Height (cm)",
+       title = "Water Level During 24-Hour Deployment",
+       subtitle = "Paikō Beach, July 17–18, 2026", color = "Zone") +
+  theme_bw(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+        plot.subtitle = element_text(size = 12, hjust = 0.5),
+        legend.position = "top")
+
+
+Depth_24hour <- Depth_24hour +collection_stars(Depth_calc, "Depth_cm_calc")
+
+Depth_24hour
+#ggsave(here("Output","EnviroParameters", "Depth_24hour2026.png")) 
+```
+
+*Calculate depth with NOAA data*  
+```{r}
+#| warning: false
+#| echo: false
+#| message: false
+#| eval: false
+#| include: true
+
+# NOAA Honolulu barometric pressure
+noaa_url <- paste0(
+  "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?",
+  "begin_date=20260717&end_date=20260719",
+  "&station=1612340",
+  "&product=air_pressure",
+  "&time_zone=lst",
+  "&units=metric",
+  "&application=PaikoResearch",
+  "&format=json"
+)
+
+# Download data
+noaa_raw <- jsonlite::fromJSON(noaa_url)
+
+# Confirm data were returned
+if (is.null(noaa_raw$data)) {
+  stop("NOAA atmospheric pressure data unavailable for these dates.")
+}
+
+# Clean NOAA data
+NOAA_pressure <- as_tibble(noaa_raw$data) |>
+  transmute(
+    Date_Time = ymd_hm(t, tz = "Pacific/Honolulu"),
+    Atmospheric_kPa = as.numeric(v) / 10
+  ) |>
+  filter(!is.na(Date_Time), !is.na(Atmospheric_kPa))
+
+Depth_corrected <- DepthData_all |>
+  mutate(
+    # Atmospheric pressure at each logger timestamp
+    Atmospheric_kPa = approx(
+      x = as.numeric(NOAA_pressure$Date_Time),
+      y = NOAA_pressure$Atmospheric_kPa,
+      xout = as.numeric(Date_Time),
+      rule = 1
+    )$y,
+
+    # Remove atmospheric pressure
+    Water_Pressure_kPa = Abs_Pressure_kPa - Atmospheric_kPa
+  ) |>
+  left_join(Depth_refs, by = "zone") |>
+  group_by(zone) |>
+  mutate(
+    # Water pressure at deployment
+    start_water_pressure = approx(
+      x = as.numeric(Date_Time),
+      y = Water_Pressure_kPa,
+      xout = as.numeric(first(start_time)),
+      rule = 1
+    )$y,
+
+    # Calculate depth relative to measured deployment depth
+    Depth_cm = first(start_depth_cm) +
+      (Water_Pressure_kPa - start_water_pressure) *
+      100000 / (rho * g)
+  ) |>
+  ungroup()
+
+Depth_validation_corrected <- validate_depth(
+  Depth_corrected,
+  "Depth_cm"
+)
+
+Depth_validation_corrected
+```
+
+
+```{r}
+#| warning: false
+#| echo: false
+#| message: false
+#| out-width: "80%"
+#| fig-align: "center"
+#| include: false
+#| eval: false
+#| fig-height: 7
+#| fig-width: 10
+
+Depth_24hour_NOAA <- Depth_corrected |>
+  filter(
+    Date_Time >= start_time,
+    Date_Time <= end_time
+  ) |>
+  ggplot(aes(x = Date_Time, y = Depth_cm, color = zone)) +
+  geom_line(linewidth = 1, alpha = 0.8) +
+
+  scale_color_manual(values = c(
+    "Inshore" = "#3a9085",
+    "Offshore" = "#31688E"
+  )) +
+
+  scale_x_datetime(
+    date_breaks = "3 hours",
+    date_labels = "%b %d\n%H:%M",
+    timezone = "Pacific/Honolulu"
+  ) +
+
+  labs(
+    x = "Date and Time (HST)",
+    y = "Water Height Above Logger Top (cm)",
+    title = "Water Level During 24-Hour Deployment",
+    subtitle = "Paikō Beach, July 17–18, 2026",
+    color = "Zone"
+  ) +
+
+  theme_bw(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5),
+    legend.position = "top"
+  )
+
+Depth_24hour_NOAA<- Depth_24hour_NOAA +collection_stars(Depth_corrected, "Depth_cm")
+Depth_24hour_NOAA
+
+```
+
+**Combine Temperature Data from Multiple Loggers**  
+Add more logger temp data when available  
+```{r}
+#| warning: false
+#| echo: false
+#| message: false
+
+PAR_Temp <- PARData_all |> # temperatuyre from PAR loggers
+  mutate(zone = str_to_title(zone),logger = "PAR") |>
+  select(Date_Time, zone, logger, Temperature_C)
+
+Depth_Temp <- DepthData_all |> #temp from water level loggers
+  mutate(zone = str_to_title(zone),
+    logger = "Water Level") |>
+  select(Date_Time, zone, logger, Temperature_C)
+
+Temp_all <- bind_rows(PAR_Temp, Depth_Temp) |> # combine both datasets
+  filter(!is.na(Date_Time),
+         !is.na(Temperature_C)) |>
+  mutate(logger = factor(logger, levels = c("PAR", "Water Level")))
+```
+
+### Plot PAR, Temp, and Depth Together. 
+```{r}
+#| warning: false
+#| echo: false
+#| message: false
+#| out-width: "80%"
+#| fig-align: "center"
+#| include: true
+#| eval: true
+#| fig-height: 10
+#| fig-width: 10
+
+#Temp_long <- Temp_all |> # convert temp logger measurements to long
+  #transmute(Date_Time,zone,logger, parameter = "Temperature",value = Temperature_C)
+
+# Combine with PAR and water depth
+Enviro24Hour_combined <- bind_rows(
+  PARData_5min |> # 5 min averaged par data
+    transmute(Date_Time,zone,logger = "PAR",parameter = "Underwater PAR",value = mean_PAR),
+  Temp_all |> # original temp measurements from both loggers
+    transmute(Date_Time,zone,logger,parameter = "Temperature",value = Temperature_C),
+  Depth_calc |># depth data
+    transmute(Date_Time,zone = str_to_title(zone),parameter = "Water Depth (Calculated)",value = Depth_cm_calc))
+
+Enviro24Hour_combined <- Enviro24Hour_combined |>
+  mutate(color_group = case_when( # create these columns to make different colors for PAR and temp/depth
+    parameter == "Underwater PAR" & zone == "Inshore" ~ "PAR Inshore",
+    parameter == "Underwater PAR" & zone == "Offshore" ~ "PAR Offshore",
+    parameter != "Underwater PAR" & zone == "Inshore" ~ "Inshore",
+    parameter != "Underwater PAR" & zone == "Offshore" ~ "Offshore"))
+
+
+#set common date/time range
+plot_start <- ymd_hms("2026-07-17 08:40:00",
+                      tz = "Pacific/Honolulu")
+plot_end <- ymd_hms("2026-07-18 07:15:00",
+                    tz = "Pacific/Honolulu")
+
+# plot 
+Enviro24Hour_plot <-Enviro24Hour_combined |>
+  filter(between(Date_Time, plot_start, plot_end)) |>
+  ggplot(aes(x = Date_Time, y = value, color = color_group)) +
+  geom_line(linewidth = 0.8, alpha = 0.8) +
+  facet_grid(parameter ~ .,scales = "free_y") +
+  facet_grid(parameter ~ .,scales = "free_y",
+  labeller = labeller(parameter = c(
+    "Underwater PAR" = "PAR (µmol photons/m²/s)",
+    "Temperature" = "Temperature (°C)",
+    "Water Depth (Calculated)" = "Water Height (cm)"))) +
+  scale_color_manual(values = c("PAR Inshore" = "#e6cc00","PAR Offshore" = "#e69b00",
+                                "Inshore" = "#3a9085","Offshore" = "#2166ac")) +# inshore/offshore colors
+  scale_x_datetime(limits = c(plot_start, plot_end), # same time axis for each panel
+                   date_breaks = "3 hours",date_labels = "%b %d\n%H:%M",timezone = "Pacific/Honolulu") +
+  labs(x = "Date and Time (HST)",y = NULL, title = "24 Hour Environmental Conditions (Underwater PAR, Temperature, Water Level)",
+       subtitle = "Paikō Beach, July 17–18, 2026",
+       color = "Zone") +
+  theme_bw(base_size = 14) +
+  theme(plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+        plot.subtitle = element_text(size = 12, hjust = 0.5),
+        strip.text = element_text(size = 12, face = "bold"),
+        panel.spacing.y = unit(0.5, "cm"),
+        axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "top")
+
+Enviro24Hour_plot
+#ggsave(here("Output","EnviroParameters", "Enviro_24hour2026.png")) 
+```
 
 
 
