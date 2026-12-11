@@ -65,7 +65,7 @@ library(sf)
 #| warning: false
 #| message: false
 
-PrelimEnviroData<-read_csv(here("Data","PaikoPrelim_Enviro_meta.csv"))
+PrelimEnviroData<-read_csv(here("Data","Paiko_Enviro_meta.csv"))
 glimpse(PrelimEnviroData)
 ```
 
@@ -104,14 +104,35 @@ outflow_point <- data.frame(long_dd = -157.731888, lat_dd  = 21.281972)
 Paiko<-data.frame(lon = -157.73200, lat = 21.28075) # coordinates for Paiko
 
 # Get base layer
-PaikoMap<-get_map(Paiko, zoom = 18, maptype = "satellite") # Paiko in Maunalua now the center of map 
+PaikoMap<-get_map(Paiko, zoom = 18, maptype = "satellite") # Paiko in Maunalua now the center of map
+
 # in satellite map type
 # zoomed in around study site
 # 3 is really **zoomed out** like Pacific Ocean  
 # 20 is really **zoomed IN** would be like a single building  
 
 # plot it
-ggmap(PaikoMap)
+ggmap(PaikoMap)+
+  coord_sf(crs = 4326) +  # scale bar to work, needs to be in this typical coordinate reference system for a GPS (WGS84)
+  annotation_scale(bar_cols = c("black","grey"), # make the colors black and grey
+                   location = "br", # put the bar on the bottom right
+                   pad_x = unit(0.25, "cm")) +
+   geom_point(data = outflow_point, # add potential source marker as a star!
+             aes(x = long_dd, y = lat_dd), inherit.aes = FALSE, 
+             shape = 8, size = 2, stroke = 1, color = "white") +
+  annotation_north_arrow(location = "bl", 
+                         style = north_arrow_fancy_orienteering,
+                         height = unit(1, "cm"), width = unit(1, "cm"),
+                         pad_y = unit(0.25, "cm")) + # add style and make north arrow smaller
+  labs(x = "Longitude",
+       y = "Latitude",
+       title = "Paikō Beach, Maunalua Bay")+
+  theme_minimal(base_size = 11) + # labels/theme for a pub visualization
+  theme(panel.grid = element_blank(),
+        plot.title = element_text(face = "bold", size = 12,  hjust = 0.5),
+        plot.subtitle = element_text(size = 11, hjust = 0.5),
+        axis.text.x = element_text(angle = 45, hjust = 1))
+#ggsave(here("Output","EnviroMaps", "paiko_map.png"))
 ```
 Potential freshwater SGD/outflow source from Google Maps: 21°16'55.1"N 157°43'54.8"W
 Converted to decimal degrees: 21.28197222˚, -157.73188889˚
